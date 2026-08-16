@@ -17,7 +17,8 @@ class BlockManager {
     this.activeEditBlock = null; // Reference to the block currently in edit mode
     this.selectedBlockIds = new Set(); // Blocks selected via margin drag
     this.selectionStartedInsideBlock = false;
-    this.draggedBlockId = null;
+    this.draggedBlockId = null; // Anchor block that started the drag
+    this.draggedBlockIds = []; // All blocks moved by the current drag
     this.suppressNextRenderClick = false;
     // Block drag auto-scroll state. The pointer position comes from
     // document-level dragover events: mousemove does not fire during a
@@ -32,6 +33,10 @@ class BlockManager {
     this.documentGeneration = 0;
     this._changeCallbacks = [];
     this._domChangeCallbacks = [];
+    // True when edits were notified since the last commit. Lets a render
+    // commit fire even when the net text change is zero, so autosave runs
+    // and the dirty flag clears instead of getting stuck.
+    this._editSinceLastCommit = false;
     // Folder of the opened document, set by FileManager. Relative image
     // sources are resolved against it at render time; null for unsaved docs.
     this.documentDirectory = null;
@@ -264,6 +269,11 @@ class BlockManager {
       await this._renderBlockAndNotify(this.activeEditBlock.id);
     }
 
+    // Entering edit mode drops any block selection: the block being edited
+    // is the only target now, and a lingering selection would suggest the
+    // multi-block actions still apply.
+    this.clearSelection();
+
     block.mode = "edit";
     this.activeEditBlock = block;
     await this._renderBlock(block);
@@ -291,7 +301,10 @@ class BlockManager {
   async _renderBlockAndNotify(id) {
     const generation = this.documentGeneration;
     const rendered = await this._renderBlockContent(id);
-    if (rendered && generation === this.documentGeneration) {
+    if (
+      (rendered || this._editSinceLastCommit) &&
+      generation === this.documentGeneration
+    ) {
       this._notifyChange("commit", "render", null, { blockId: id });
     }
     return rendered;
@@ -381,6 +394,7 @@ class BlockManager {
     this.blocks = [];
     this.activeEditBlock = null;
     this.selectedBlockIds.clear();
+    this._editSinceLastCommit = false;
 
     // Normalize line endings first (Windows \r\n -> \n)
     const normalized = markdown.replace(/\r\n/g, "\n");
@@ -708,21 +722,39 @@ class BlockManager {
 
   /**
    * Makes a rendered block draggable. Dropping onto another block reorders
-   * the document; the midpoint of the target decides before/after.
+   * the document; the midpoint of the target decides before/after. When the
+   * dragged block belongs to a multi-block selection, the whole selection
+   * moves together as one contiguous group.
    */
   _attachDragAndDrop(blockEl, block) {
     blockEl.draggable = true;
     blockEl.addEventListener("dragstart", (event) => {
+      this.draggedBlockIds =
+        this.selectedBlockIds.has(block.id) && this.selectedBlockIds.size > 1
+          ? this.getSelectedIds()
+          : [block.id];
       this.draggedBlockId = block.id;
       this.suppressNextRenderClick = true;
-      blockEl.classList.add("dragging");
+
+      const draggedSet = new Set(this.draggedBlockIds);
+      for (const draggedBlock of this.blocks) {
+        if (draggedSet.has(draggedBlock.id)) {
+          draggedBlock.element?.classList.add("dragging");
+        }
+      }
+
       event.dataTransfer.effectAllowed = "move";
       event.dataTransfer.setData("text/plain", block.id);
       this.lastDragClientY = event.clientY;
       this._startDragScroll();
     });
     blockEl.addEventListener("dragover", (event) => {
-      if (!this.draggedBlockId || this.draggedBlockId === block.id) return;
+      if (
+        this.draggedBlockIds.length === 0 ||
+        this.draggedBlockIds.includes(block.id)
+      ) {
+        return;
+      }
       event.preventDefault();
       event.dataTransfer.dropEffect = "move";
       const midpoint =
@@ -737,12 +769,17 @@ class BlockManager {
     });
     blockEl.addEventListener("drop", (event) => {
       event.preventDefault();
-      if (!this.draggedBlockId || this.draggedBlockId === block.id) return;
+      if (
+        this.draggedBlockIds.length === 0 ||
+        this.draggedBlockIds.includes(block.id)
+      ) {
+        return;
+      }
       const midpoint =
         blockEl.getBoundingClientRect().top + blockEl.offsetHeight / 2;
       const targetIndex = this.blocks.findIndex((item) => item.id === block.id);
-      this._moveBlock(
-        this.draggedBlockId,
+      this._moveBlocks(
+        this.draggedBlockIds,
         event.clientY < midpoint ? targetIndex : targetIndex + 1,
       );
       this._clearDragState();
@@ -900,26 +937,64 @@ class BlockManager {
   }
 
   _moveBlock(id, insertIndex) {
-    return this._enqueueMutation(() => this._moveBlockNow(id, insertIndex));
+    return this._moveBlocks([id], insertIndex);
   }
 
-  async _moveBlockNow(id, insertIndex) {
-    const currentIndex = this.blocks.findIndex((block) => block.id === id);
-    if (currentIndex === -1) return;
-    const [block] = this.blocks.splice(currentIndex, 1);
-    const adjustedIndex =
-      insertIndex > currentIndex ? insertIndex - 1 : insertIndex;
-    this.blocks.splice(
-      Math.max(0, Math.min(adjustedIndex, this.blocks.length)),
+  /**
+   * Moves several blocks as one contiguous group. Their relative order is
+   * preserved, unselected gaps collapse, and the whole move produces a
+   * single render and undo checkpoint.
+   * @param {Iterable<string>} ids - Block IDs in any order
+   * @param {number} insertIndex - Index in the pre-move block list
+   */
+  _moveBlocks(ids, insertIndex) {
+    return this._enqueueMutation(() => this._moveBlocksNow(ids, insertIndex));
+  }
+
+  async _moveBlocksNow(ids, insertIndex) {
+    const movingIds = new Set(ids);
+    if (movingIds.size === 0) return;
+
+    // Filter this.blocks rather than the incoming IDs so the moving group is
+    // always in document order and silently skips stale IDs.
+    const movingBlocks = this.blocks.filter((block) => movingIds.has(block.id));
+    if (movingBlocks.length === 0) return;
+
+    const requestedIndex = Math.max(
       0,
-      block,
+      Math.min(insertIndex, this.blocks.length),
     );
+    const removedBeforeInsertIndex = this.blocks
+      .slice(0, requestedIndex)
+      .filter((block) => movingIds.has(block.id)).length;
+    const remainingBlocks = this.blocks.filter(
+      (block) => !movingIds.has(block.id),
+    );
+    const adjustedIndex = Math.max(
+      0,
+      Math.min(
+        requestedIndex - removedBeforeInsertIndex,
+        remainingBlocks.length,
+      ),
+    );
+
+    remainingBlocks.splice(adjustedIndex, 0, ...movingBlocks);
+    const orderUnchanged = remainingBlocks.every(
+      (block, index) => block === this.blocks[index],
+    );
+    if (orderUnchanged) return;
+
+    this.blocks = remainingBlocks;
     await this._renderAllBlocks();
-    this._notifyChange("commit", "move-block");
+    this._notifyChange(
+      "commit",
+      movingBlocks.length === 1 ? "move-block" : "move-blocks",
+    );
   }
 
   _clearDragState() {
     this.draggedBlockId = null;
+    this.draggedBlockIds = [];
     this._stopDragScroll();
     this.container
       .querySelectorAll(".dragging, .drag-over-top, .drag-over-bottom")
@@ -1083,6 +1158,11 @@ class BlockManager {
     previousContent = null,
     metadata = {},
   ) {
+    if (type === "edit") {
+      this._editSinceLastCommit = true;
+    } else if (type === "commit") {
+      this._editSinceLastCommit = false;
+    }
     const change = {
       type,
       reason,

@@ -62,6 +62,54 @@ const MarkdownEditing = (() => {
   }
 
   /**
+   * Replaces a range of text through Chromium's editing pipeline, so the
+   * edit participates in the textarea's native undo/redo buffer (Ctrl+Z /
+   * Ctrl+Y). Used by the context-menu Cut and Paste actions.
+   *
+   * document.execCommand("insertText"/"delete") is deprecated but remains
+   * the practical API for programmatic edits that preserve native textarea
+   * undo. When it is unavailable or refuses the edit, fall back to a direct
+   * value replacement so the action still works.
+   *
+   * @returns {boolean} false only when the textarea is no longer attached.
+   */
+  function replaceRangeWithUndo(textarea, start, end, replacement) {
+    if (!textarea.isConnected) return false;
+
+    textarea.focus({ preventScroll: true });
+    textarea.setSelectionRange(start, end);
+
+    // execCommand fires "input" on success, but not on every platform build.
+    // Track it so listeners are never notified twice nor skipped.
+    let inputFired = false;
+    const markInput = () => {
+      inputFired = true;
+    };
+    textarea.addEventListener("input", markInput, { once: true });
+
+    let appliedNatively = false;
+    try {
+      appliedNatively = replacement
+        ? document.execCommand("insertText", false, replacement)
+        : document.execCommand("delete", false);
+    } catch {
+      appliedNatively = false;
+    }
+    textarea.removeEventListener("input", markInput);
+
+    if (appliedNatively) {
+      if (!inputFired) {
+        textarea.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+      return true;
+    }
+
+    replaceRange(textarea, start, end, replacement);
+    commitEdit(textarea, start + replacement.length);
+    return true;
+  }
+
+  /**
    * Wraps the current selection in markdown markers.
    * If no text is selected, inserts placeholder text and selects it.
    *
@@ -511,6 +559,7 @@ const MarkdownEditing = (() => {
     insertHorizontalRule,
     insertTable,
     replaceRange,
+    replaceRangeWithUndo,
     setCursor,
   };
 })();

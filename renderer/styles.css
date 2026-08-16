@@ -388,7 +388,12 @@ body {
 
 .block:not(.editing),
 .block:not(.editing) .block-rendered {
-  cursor: grab;
+  /* Custom hand cursor: the OS-native "grab" hand has no outline on some
+     platforms and vanishes on light backgrounds. The SVG is white with a
+     thin black stroke, so it reads in both themes. Hotspot at the palm. */
+  cursor:
+    url("icons/grab.svg") 12 12,
+    grab;
 }
 
 .block.dragging {
@@ -454,6 +459,15 @@ body.selection-dragging {
 
 .selection-menu-item:hover {
   background: var(--button-hover);
+}
+
+.selection-menu-item:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.selection-menu-item:disabled:hover {
+  background: transparent;
 }
 
 .selection-menu-item.danger {

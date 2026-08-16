@@ -1,8 +1,9 @@
-// selectionManager.js - Margin Drag Selection
+// selectionManager.js - Margin Drag Selection & Context Menus
 // Clicking and dragging from the page margin paints a selection rectangle
 // in the accent color. Blocks the rectangle touches become selected and
-// stay selected on release. Right-clicking a selected block offers Copy
-// and Delete actions that apply to the whole selection.
+// stay selected on release. Right-clicking a rendered block offers block-level
+// Copy and Delete actions; right-clicking an editing block offers textarea-level
+// Copy, Cut, and Paste actions.
 
 class SelectionManager {
   /**
@@ -67,6 +68,11 @@ class SelectionManager {
     }
 
     if (!this._isMarginPress(event)) return;
+
+    // A margin press is also an outside click for the block being edited.
+    // Flush it immediately so the drag can measure and select the rendered
+    // block like any other block.
+    this.blockManager.flushActiveEdit();
 
     // Clicking the margin deselects everything (and arms a possible drag,
     // whose new selection naturally replaces the cleared one).
@@ -228,9 +234,9 @@ class SelectionManager {
     // The selection built during the drag stays put on release.
   }
 
-  // ===== Context menu (Copy / Delete) =====
+  // ===== Context menus =====
 
-  _handleContextMenu(event) {
+  async _handleContextMenu(event) {
     const target = event.target instanceof Element ? event.target : null;
     const blockEl = target?.closest(".block");
 
@@ -239,41 +245,108 @@ class SelectionManager {
       return;
     }
 
-    // Right-clicking a non-selected block selects it, clearing any existing selection.
-    if (!this.blockManager.selectedBlockIds.has(blockEl.dataset.blockId)) {
-      this.blockManager.selectBlocks([blockEl.dataset.blockId]);
+    const block = this.blockManager.blocks.find(
+      (candidate) => candidate.id === blockEl.dataset.blockId,
+    );
+    if (!block) {
+      this._closeMenu();
+      return;
     }
 
     event.preventDefault();
-    this._openMenu(event.clientX, event.clientY);
+
+    if (block.mode === "edit") {
+      this._openTextMenu(event.clientX, event.clientY, block);
+      return;
+    }
+
+    // Commit the block being edited before changing the block selection. If
+    // the render unexpectedly fails, the mutation queue has already reported
+    // it; the right-clicked block can still be selected normally.
+    try {
+      await this.blockManager.flushActiveEdit();
+    } catch {
+      // Keep the context menu responsive even if the render could not finish.
+    }
+
+    // Right-clicking a non-selected block selects it, clearing any existing selection.
+    if (!this.blockManager.selectedBlockIds.has(block.id)) {
+      this.blockManager.selectBlocks([block.id]);
+    }
+
+    this._openBlockMenu(event.clientX, event.clientY);
   }
 
-  _openMenu(clientX, clientY) {
+  _openBlockMenu(clientX, clientY) {
+    this._openMenu(clientX, clientY, [
+      {
+        label: "Copy",
+        onClick: () => this._copySelection(),
+      },
+      {
+        label: "Delete",
+        danger: true,
+        onClick: () =>
+          this.blockManager.removeBlocks(this.blockManager.getSelectedIds()),
+      },
+    ]);
+  }
+
+  _openTextMenu(clientX, clientY, block) {
+    const textarea = block.textarea;
+    if (!textarea) return;
+
+    // The menu steals focus when its items are clicked, so capture the caret
+    // and selection before opening it. Every action restores them explicitly.
+    const context = {
+      textarea,
+      selectionStart: textarea.selectionStart,
+      selectionEnd: textarea.selectionEnd,
+    };
+    const hasSelection = context.selectionStart !== context.selectionEnd;
+
+    this._openMenu(clientX, clientY, [
+      {
+        label: "Copy",
+        disabled: !hasSelection,
+        onClick: () => this._copyTextSelection(context),
+      },
+      {
+        label: "Cut",
+        disabled: !hasSelection,
+        onClick: () => this._cutTextSelection(context),
+      },
+      {
+        label: "Paste",
+        onClick: () => this._pasteTextSelection(context),
+      },
+    ]);
+  }
+
+  _openMenu(clientX, clientY, items) {
     this._closeMenu();
 
     const menu = document.createElement("div");
     menu.className = "selection-context-menu";
+    // Menu actions are not outside clicks: they must not make BlockManager
+    // render the active edit block while the action is being applied.
+    menu.addEventListener("click", (event) => event.stopPropagation());
 
-    const copyBtn = document.createElement("button");
-    copyBtn.type = "button";
-    copyBtn.className = "selection-menu-item";
-    copyBtn.textContent = "Copy";
-    copyBtn.addEventListener("click", () => {
-      this._copySelection();
-      this._closeMenu();
-    });
+    for (const item of items) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "selection-menu-item";
+      button.textContent = item.label;
+      button.disabled = Boolean(item.disabled);
+      button.classList.toggle("danger", Boolean(item.danger));
+      button.addEventListener("click", () => {
+        if (item.disabled) return;
+        this._closeMenu();
+        item.onClick();
+      });
+      menu.appendChild(button);
+    }
 
-    const deleteBtn = document.createElement("button");
-    deleteBtn.type = "button";
-    deleteBtn.className = "selection-menu-item danger";
-    deleteBtn.textContent = "Delete";
-    deleteBtn.addEventListener("click", () => {
-      this.blockManager.removeBlocks(this.blockManager.getSelectedIds());
-      this._closeMenu();
-    });
-
-    menu.appendChild(copyBtn);
-    menu.appendChild(deleteBtn);
     document.body.appendChild(menu);
     this.menuEl = menu;
 
@@ -285,6 +358,7 @@ class SelectionManager {
 
     window.addEventListener("scroll", this._boundCloseMenu, true);
     window.addEventListener("resize", this._boundCloseMenu);
+    window.addEventListener("blur", this._boundCloseMenu);
   }
 
   _boundCloseMenu = () => this._closeMenu();
@@ -295,6 +369,7 @@ class SelectionManager {
     this.menuEl = null;
     window.removeEventListener("scroll", this._boundCloseMenu, true);
     window.removeEventListener("resize", this._boundCloseMenu);
+    window.removeEventListener("blur", this._boundCloseMenu);
   }
 
   async _copySelection() {
@@ -310,6 +385,93 @@ class SelectionManager {
       console.error("Copy failed:", error);
       EditorUtils.dispatchEditorStatus("Copy failed", true);
     }
+  }
+
+  async _copyTextSelection(context) {
+    const selectedText = context.textarea.value.substring(
+      context.selectionStart,
+      context.selectionEnd,
+    );
+    if (!selectedText) {
+      this._restoreTextSelection(context);
+      return;
+    }
+
+    try {
+      await navigator.clipboard.writeText(selectedText);
+      EditorUtils.dispatchEditorStatus("Copied selection");
+    } catch (error) {
+      console.error("Copy failed:", error);
+      EditorUtils.dispatchEditorStatus("Copy failed", true);
+    }
+    this._restoreTextSelection(context);
+  }
+
+  async _cutTextSelection(context) {
+    const selectedText = context.textarea.value.substring(
+      context.selectionStart,
+      context.selectionEnd,
+    );
+    if (!selectedText) {
+      this._restoreTextSelection(context);
+      return;
+    }
+
+    try {
+      await navigator.clipboard.writeText(selectedText);
+    } catch (error) {
+      console.error("Cut failed:", error);
+      EditorUtils.dispatchEditorStatus("Cut failed", true);
+      this._restoreTextSelection(context);
+      return;
+    }
+
+    // The clipboard write succeeded; deleting via replaceRangeWithUndo keeps
+    // the removal in the textarea's native undo buffer. The caret stays
+    // where the selection started.
+    MarkdownEditing.replaceRangeWithUndo(
+      context.textarea,
+      context.selectionStart,
+      context.selectionEnd,
+      "",
+    );
+    EditorUtils.dispatchEditorStatus("Cut selection");
+  }
+
+  async _pasteTextSelection(context) {
+    let clipboardText;
+    try {
+      clipboardText = await navigator.clipboard.readText();
+    } catch (error) {
+      console.error("Paste failed:", error);
+      EditorUtils.dispatchEditorStatus("Paste failed", true);
+      this._restoreTextSelection(context);
+      return;
+    }
+
+    const pastedText = clipboardText.replace(/\r\n?/g, "\n");
+    if (!pastedText) {
+      this._restoreTextSelection(context);
+      return;
+    }
+
+    // Insert via replaceRangeWithUndo so the paste lands in the textarea's
+    // native undo buffer. The caret ends up after the pasted text.
+    MarkdownEditing.replaceRangeWithUndo(
+      context.textarea,
+      context.selectionStart,
+      context.selectionEnd,
+      pastedText,
+    );
+  }
+
+  _restoreTextSelection(context) {
+    if (!context.textarea.isConnected) return;
+    context.textarea.focus({ preventScroll: true });
+    context.textarea.setSelectionRange(
+      context.selectionStart,
+      context.selectionEnd,
+    );
   }
 
   // ===== Keyboard =====
