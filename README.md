@@ -1,18 +1,37 @@
-# BlockEdit
+<p align="center">
+  <img
+    src="https://github.com/Julynx/blockedit/blob/main/assets/app-icon.ico"
+    width="200px"
+  />
+</p>
 
-[julynx.github.io/blockedit](https://julynx.github.io/blockedit/)
+<h3 align="center">BlockEdit</h3>
+<p align="center">
+  <i>A markdown editor with draggable blocks and a beautiful UI.</i>
+</p>
 
-_A markdown editor with draggable blocks and a beautiful UI._
+<hr />
 
-<a href="https://github.com/Julynx/blockedit/releases/latest/download/BlockEdit_Setup.exe" target="_blank">
-<img src="https://raw.githubusercontent.com/Julynx/julynx/refs/heads/main/assets/download.png" height="48">
-</a>
-
-<a href="https://github.com/Julynx/blockedit/releases/latest/download/BlockEdit_Setup.appimage" target="_blank">
-<img src="https://raw.githubusercontent.com/Julynx/julynx/refs/heads/main/assets/download-linux.png" height="48">
-</a>
-
-<br><br>
+<p align="center">
+  <a
+    href="https://github.com/Julynx/blockedit/releases/latest/download/BlockEdit_Setup.exe"
+    target="_blank"
+  >
+    <img
+      src="https://raw.githubusercontent.com/Julynx/julynx/refs/heads/main/assets/download.png"
+      height="48"
+    /> </a
+  >&nbsp;&nbsp;<a
+    href="https://github.com/Julynx/blockedit/releases/latest/download/BlockEdit_Setup.appimage"
+    target="_blank"
+  >
+    <img
+      src="https://raw.githubusercontent.com/Julynx/julynx/refs/heads/main/assets/download-linux.png"
+      height="48"
+    />
+  </a>
+  <br /><br />
+</p>
 
 ![alt text](assets/screenshot.png)
 
