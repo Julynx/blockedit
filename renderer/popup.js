@@ -2,6 +2,11 @@
 // One shared implementation of the popup lifecycle used by the toolbar's
 // menus and popovers: position under an anchor element, ignore clicks
 // inside, close on the next outside click, and clean up listeners.
+//
+// Every popup carries the "anchored-popup" marker class. Popups are
+// attached to document.body (outside the block that owns them), so other
+// components must treat clicks and presses inside an ".anchored-popup" as
+// inside-the-app interactions, not as outside-the-block ones.
 
 class Popup {
   constructor() {
@@ -33,6 +38,10 @@ class Popup {
     element.addEventListener("click", (event) => event.stopPropagation());
 
     const focusTarget = buildContent(element);
+    // Marker class for "floating UI owned by the app" (added after
+    // buildContent because the builders overwrite className). Lets the
+    // margin-press handler exclude popups from outside-the-block presses.
+    element.classList.add("anchored-popup");
     document.body.appendChild(element);
     this.activeElement = element;
     this._onCancel = onCancel;

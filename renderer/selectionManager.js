@@ -51,7 +51,7 @@ class SelectionManager {
     const target = event.target instanceof Element ? event.target : null;
     if (!target) return false;
     return !target.closest(
-      ".block, #app-header, .zoom-control, #toc-panel, #search-control, .selection-context-menu",
+      ".block, #app-header, .zoom-control, #toc-panel, #search-control, .selection-context-menu, .anchored-popup",
     );
   }
 
