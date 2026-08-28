@@ -61,7 +61,7 @@
   --popover-bg: var(--white);
   --danger-bg: var(--lighter-red);
   --danger-border: var(--lighter-red);
-  --danger-color: var(--light-red);
+  --danger-color: var(--dark-red);
   --danger-hover-color: var(--lighter-red);
   --disabled-input-bg: var(--lighter-gray);
   --disabled-input-border: var(--gray);
@@ -98,10 +98,10 @@
   --header-title-color: var(--lightest-gray);
   --status-error-color: var(--lighter-red);
   --popover-bg: var(--darker-gray);
-  --danger-bg: var(--light-red);
-  --danger-border: var(--light-red);
+  --danger-bg: var(--dark-red);
+  --danger-border: var(--dark-red);
   --danger-color: var(--lighter-red);
-  --danger-hover-color: var(--light-red);
+  --danger-hover-color: var(--dark-red);
   --disabled-input-bg: var(--dark-gray);
   --disabled-input-border: var(--light-gray);
   --code-comment-color: var(--light-gray);
