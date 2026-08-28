@@ -1,6 +1,6 @@
 {
   "name": "blockedit",
-  "version": "1.6.10",
+  "version": "1.6.11",
   "description": "A block-based markdown editor built with Electron",
   "main": "main.js",
   "scripts": {
