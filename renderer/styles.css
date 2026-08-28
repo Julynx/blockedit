@@ -27,12 +27,14 @@
   --dark-purple: #6b3e75;
 
   --white: #ffffff;
+  --lightest-gray: #ebede9;
   --lighter-gray: #c7cfcc;
   --light-gray: #a8b5b2;
   --gray: #819796;
   --dark-gray: #394a50;
   --darker-gray: #151d28;
-  --black: #10141f;
+  --darkest-gray: #10141f;
+  --black: #090a14;
   /* -- + -- */
 
   --bg-color: var(--white);
@@ -49,9 +51,9 @@
   --button-bg: var(--white);
   --button-hover: var(--lighter-gray);
   --button-active: var(--lighter-gray);
-  --toolbar-bg: var(--white);
-  --toolbar-border: var(--lighter-gray);
-  --code-bg: var(--lighter-gray);
+  --toolbar-bg: var(--lightest-gray);
+  --toolbar-border: var(--light-gray);
+  --code-bg: var(--lightest-gray);
   --placeholder-color: var(--light-gray);
   --muted-text: var(--gray);
   --header-title-color: var(--darker-gray);
@@ -77,7 +79,7 @@
 
 [data-theme="dark"] {
   --bg-color: var(--darker-gray);
-  --text-color: var(--lighter-gray);
+  --text-color: var(--lightest-gray);
   --border-color: var(--dark-gray);
   --hover-shadow: 0 2px 12px rgba(0, 0, 0, 0.35);
   --popover-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
@@ -87,13 +89,13 @@
   --header-border: var(--dark-gray);
   --button-bg: var(--darker-gray);
   --button-hover: var(--dark-gray);
-  --button-active: var(--gray);
-  --toolbar-bg: var(--darker-gray);
-  --toolbar-border: var(--dark-gray);
+  --button-active: var(--dark-gray);
+  --toolbar-bg: var(--darkest-gray);
+  --toolbar-border: var(--darker-gray);
   --code-bg: var(--dark-gray);
   --placeholder-color: var(--light-gray);
   --muted-text: var(--gray);
-  --header-title-color: var(--lighter-gray);
+  --header-title-color: var(--lightest-gray);
   --status-error-color: var(--lighter-red);
   --popover-bg: var(--darker-gray);
   --danger-bg: var(--light-red);
