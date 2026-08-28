@@ -91,7 +91,7 @@
   --button-hover: var(--dark-gray);
   --button-active: var(--dark-gray);
   --toolbar-bg: var(--darkest-gray);
-  --toolbar-border: var(--darker-gray);
+  --toolbar-border: var(--dark-gray);
   --code-bg: var(--dark-gray);
   --placeholder-color: var(--light-gray);
   --muted-text: var(--gray);
