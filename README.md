@@ -9,7 +9,7 @@
 <p align="center">
   <i>A markdown editor with draggable blocks and a beautiful UI.</i>
   <br />
-  <a href="julynx.github.io/blockedit/" target="_blank">julynx.github.io/blockedit</a>
+  <a href="https://julynx.github.io/blockedit/" target="_blank">julynx.github.io/blockedit</a>
 </p>
 
 <hr />
