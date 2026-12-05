@@ -15,6 +15,16 @@ contextBridge.exposeInMainWorld("api", {
   chooseImageFile: () => ipcRenderer.invoke("file:choose-image"),
   saveFile: (data) => ipcRenderer.invoke("file:save", data),
   clearCurrentFilePath: () => ipcRenderer.invoke("file:clear-current-path"),
+  rewatchFile: (data) => ipcRenderer.invoke("file:rewatch", data),
+
+  // External file changes: main pushes an event when the open file is
+  // modified or deleted by another program. Returns an unsubscribe
+  // function, like onCloseRequested.
+  onFileChangedExternally: (callback) => {
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on("file:changed-externally", listener);
+    return () => ipcRenderer.removeListener("file:changed-externally", listener);
+  },
   openExternalLink: (url) => ipcRenderer.invoke("link:open-external", url),
   openLocalLink: (relativePath) =>
     ipcRenderer.invoke("link:open-local", relativePath),

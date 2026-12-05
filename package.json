@@ -5,6 +5,7 @@
   "main": "main.js",
   "scripts": {
     "start": "electron .",
+    "test": "node tests/fileWatcher.test.js",
     "pack": "electron-builder --dir",
     "dist": "electron-builder --win",
     "dist:linux": "electron-builder --linux"
@@ -32,6 +33,7 @@
     "productName": "BlockEdit",
     "files": [
       "main.js",
+      "fileWatcher.js",
       "preload.js",
       "renderer/**/*",
       "assets/**/*"

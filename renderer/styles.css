@@ -59,6 +59,10 @@
   --header-title-color: var(--darker-gray);
   --status-error-color: var(--light-red);
   --popover-bg: var(--white);
+  --notice-bg: color-mix(in srgb, var(--light-red) 12%, var(--popover-bg));
+  --notice-border: var(--light-red);
+  --notice-button-bg: color-mix(in srgb, var(--light-red) 26%, var(--popover-bg));
+  --notice-button-hover: color-mix(in srgb, var(--light-red) 38%, var(--popover-bg));
   --danger-bg: var(--lighter-red);
   --danger-border: var(--lighter-red);
   --danger-color: var(--dark-red);
@@ -98,6 +102,18 @@
   --header-title-color: var(--lightest-gray);
   --status-error-color: var(--lighter-red);
   --popover-bg: var(--darker-gray);
+  --notice-bg: color-mix(in srgb, var(--lighter-red) 16%, var(--popover-bg));
+  --notice-border: var(--lighter-red);
+  --notice-button-bg: color-mix(
+    in srgb,
+    var(--lighter-red) 30%,
+    var(--popover-bg)
+  );
+  --notice-button-hover: color-mix(
+    in srgb,
+    var(--lighter-red) 42%,
+    var(--popover-bg)
+  );
   --danger-bg: var(--dark-red);
   --danger-border: var(--dark-red);
   --danger-color: var(--lighter-red);
@@ -394,6 +410,89 @@ body {
 
 .header-btn:active {
   background-color: var(--button-active);
+}
+
+/* ============================================
+   External Change Banner
+   ============================================ */
+
+.external-change-banner {
+  position: fixed;
+  top: 56px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: min(640px, calc(100% - 32px));
+  z-index: 200;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  max-width: calc(100% - 32px);
+  padding: 10px 12px 10px 16px;
+  background: var(--notice-bg);
+  border: 1px solid var(--notice-border);
+  border-radius: 8px;
+  box-shadow: var(--popover-shadow);
+}
+
+.external-change-message {
+  font-size: 13px;
+  color: var(--header-title-color);
+}
+
+.external-change-actions {
+  display: flex;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.external-change-btn {
+  padding: 6px 14px;
+  font-size: 13px;
+  font-family: var(--font-family);
+  color: var(--text-color);
+  background-color: var(--notice-button-bg);
+  border: 1px solid var(--notice-border);
+  border-radius: 4px;
+  cursor: pointer;
+  transition: background-color 0.15s;
+}
+
+.external-change-btn:hover {
+  background-color: var(--notice-button-hover);
+}
+
+.external-change-btn:active {
+  background-color: var(--notice-button-hover);
+}
+
+.external-change-dismiss {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 4px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.external-change-dismiss:hover {
+  background: var(--button-hover);
+}
+
+.external-change-dismiss:hover svg {
+  fill: var(--notice-button-hover);
+}
+
+.external-change-dismiss svg {
+  display: block;
+  width: 14px;
+  height: 14px;
+  fill: var(--notice-border);
 }
 
 /* ============================================

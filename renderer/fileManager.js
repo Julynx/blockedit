@@ -4,6 +4,11 @@
 // historyManager.js; this class wires it to persistence and the block model.
 // Communicates with the main process via the secure API exposed in preload.js.
 
+// How long disk writes stay paused while the external-change banner is
+// visible before they resume in the background. Checkpoints keep flowing
+// meanwhile; the pause only protects the external file from autosave.
+const AUTOSAVE_PAUSE_MS = 30 * 1000;
+
 class FileManager {
   /**
    * @param {BlockManager} blockManager - The block manager to serialize/deserialize
@@ -13,6 +18,21 @@ class FileManager {
     this.currentFilePath = null; // Path of the currently open file
     this.isDirty = false; // Whether there are unsaved changes
     this.savePromise = null;
+    // True while disk writes are paused for the external-change banner.
+    // Checkpoints keep being recorded; writes resume when the user picks an
+    // action, dismisses the banner, or after AUTOSAVE_PAUSE_MS.
+    this.suppressPersistence = false;
+    this.suppressionTimer = null;
+
+    // External change banner. Main pushes one event per detected change.
+    this.externalChangeToast = new Toast();
+    window.api.onFileChangedExternally((payload) => {
+      try {
+        this._onExternalFileChange(payload);
+      } catch (error) {
+        console.error("External change handling failed:", error);
+      }
+    });
 
     // Committed changes are persisted one at a time, in order.
     this.persistenceQueue = EditorUtils.createPromiseQueue((error) => {
@@ -37,7 +57,7 @@ class FileManager {
         document.dispatchEvent(new CustomEvent("editor-document-replaced"));
       },
       persist: () =>
-        this._queuePersistence(() =>
+        this._queuePersistence(null, () =>
           this._persistContent(this.blockManager.serialize()),
         ),
       isDirty: () => this.isDirty,
@@ -66,6 +86,7 @@ class FileManager {
     await this.blockManager.whenIdle();
     await window.api.clearCurrentFilePath();
     document.dispatchEvent(new CustomEvent("editor-search-clear"));
+    this._clearExternalChangeWarning();
 
     this.currentFilePath = null;
     this.blockManager.documentDirectory = null;
@@ -106,20 +127,13 @@ class FileManager {
       await this.blockManager.whenIdle();
       await this.persistenceQueue.whenIdle();
 
-      this.currentFilePath = result.filePath;
-      // Relative images resolve against the document folder at render time,
-      // so the directory must be set before the blocks are deserialized.
-      this.blockManager.documentDirectory = this._dirname(result.filePath);
-      this.isDirty = false;
-      this.historyManager.reset();
-      this.historyManager.setBase(result.content);
-      this._updateUI();
-      document.dispatchEvent(new CustomEvent("editor-search-clear"));
-
-      // Load the file content into blocks
-      await this.blockManager.deserialize(result.content);
-      this.historyManager.setBase(this.blockManager.serialize());
-      document.dispatchEvent(new CustomEvent("editor-document-replaced"));
+      this._clearExternalChangeWarning();
+      try {
+        await this._adoptLoadedFile(result);
+      } catch (adoptionError) {
+        await this._restoreWatchState();
+        throw adoptionError;
+      }
       this._setStatus("Opened");
     } catch (error) {
       console.error("Failed to open file:", error);
@@ -135,12 +149,65 @@ class FileManager {
   saveFile() {
     if (this.savePromise) return this.savePromise;
 
+    // An explicit save is the user choosing to keep the on-screen content,
+    // so it overrides a pending external-change warning.
+    this._clearExternalChangeWarning();
+
     const savePromise = this._saveFile();
     const wrappedPromise = savePromise.finally(() => {
       if (this.savePromise === wrappedPromise) this.savePromise = null;
     });
     this.savePromise = wrappedPromise;
     return wrappedPromise;
+  }
+
+  /**
+   * Replaces the document with the file's current content from disk,
+   * discarding unsaved changes. History is reset so the reload becomes the
+   * new baseline and the discarded content cannot be undone back.
+   * @returns {Promise<boolean>} True if reloaded successfully
+   */
+  async reloadFromDisk() {
+    if (!this.currentFilePath) return false;
+
+    try {
+      await this.historyManager.whenIdle();
+      await this.persistenceQueue.whenIdle();
+      await this.blockManager.whenIdle();
+
+      const result = await window.api.openFilePath(this.currentFilePath);
+      if (!result) {
+        this._clearExternalChangeWarning();
+        return false;
+      }
+
+      if (result.error) {
+        this._clearExternalChangeWarning();
+        this._setStatus("Could not reload file", true);
+        return false;
+      }
+
+      await this.blockManager.whenIdle();
+      await this.persistenceQueue.whenIdle();
+
+      // Resume persistence only now: everything enqueued while the banner
+      // was up has drained as checkpoint-only no-ops, so no stale write can
+      // land between the read and the adoption.
+      this._clearExternalChangeWarning();
+      try {
+        await this._adoptLoadedFile(result);
+      } catch (adoptionError) {
+        await this._restoreWatchState();
+        throw adoptionError;
+      }
+      this._setStatus("Reloaded");
+      return true;
+    } catch (error) {
+      this._clearExternalChangeWarning();
+      console.error("Failed to reload file:", error);
+      this._setStatus("Could not reload file", true);
+      return false;
+    }
   }
 
   async _saveFile() {
@@ -239,17 +306,27 @@ class FileManager {
   }
 
   _queueCommit(content, previousContent = null) {
-    this._queuePersistence(() => {
-      if (previousContent !== null) {
-        this.historyManager.recordCheckpoint(previousContent);
-      }
-      this.historyManager.recordCheckpoint(content);
-      return this._persistContent(content);
-    });
+    this._queuePersistence(
+      () => {
+        if (previousContent !== null) {
+          this.historyManager.recordCheckpoint(previousContent);
+        }
+        this.historyManager.recordCheckpoint(content);
+      },
+      () => this._persistContent(content),
+    );
   }
 
-  _queuePersistence(operation) {
-    return this.persistenceQueue.enqueue(operation);
+  /**
+   * Enqueues one persistence step: the checkpoint phase always runs so undo
+   * history stays complete, while the disk write is skipped while the
+   * external-change banner pauses persistence.
+   */
+  _queuePersistence(checkpointPhase, persistPhase) {
+    return this.persistenceQueue.enqueue(async () => {
+      if (checkpointPhase) checkpointPhase();
+      if (!this.suppressPersistence) await persistPhase();
+    });
   }
 
   /**
@@ -257,6 +334,108 @@ class FileManager {
    */
   _dirname(filePath) {
     return filePath.replace(/[\\/][^\\/]*$/, "");
+  }
+
+  /**
+   * Adopts a successfully read file result as the current document: points
+   * relative images at its folder, resets history and dirty state, and
+   * deserializes the content into blocks. The file path is adopted last so
+   * a deserialize failure leaves the previous document fully in charge.
+   */
+  async _adoptLoadedFile(result) {
+    // Relative images resolve against the document folder at render time,
+    // so the directory must be set before the blocks are deserialized.
+    this.blockManager.documentDirectory = this._dirname(result.filePath);
+    this.isDirty = false;
+    this.historyManager.reset();
+    this.historyManager.setBase(result.content);
+    document.dispatchEvent(new CustomEvent("editor-search-clear"));
+
+    // Load the file content into blocks
+    await this.blockManager.deserialize(result.content);
+    this.historyManager.setBase(this.blockManager.serialize());
+    this.currentFilePath = result.filePath;
+    this._updateUI();
+    document.dispatchEvent(new CustomEvent("editor-document-replaced"));
+  }
+
+  /**
+   * Re-points the main process watcher at the document actually on screen,
+   * used after a failed adoption left the watcher aimed at a different file.
+   * The failed adoption already reset the dirty flag, so the document is
+   * treated as dirty again rather than silently losing that safety prompt.
+   */
+  async _restoreWatchState() {
+    if (!this.currentFilePath) return;
+    this.isDirty = true;
+    this._updateUI();
+    try {
+      await window.api.rewatchFile({
+        filePath: this.currentFilePath,
+        content: this.blockManager.serialize(),
+      });
+    } catch (error) {
+      console.error("Failed to restore the file watcher:", error);
+    }
+  }
+
+  /**
+   * Reacts to a pushed external-change event for the open file by showing
+   * the banner. Events for other paths are stale and ignored.
+   */
+  _onExternalFileChange(payload) {
+    if (!this.currentFilePath) return;
+    if (!payload || payload.filePath !== this.currentFilePath) return;
+
+    // The file is back with known content after a deletion report; drop the
+    // stale banner and resume normal persistence.
+    if (payload.restored) {
+      this._clearExternalChangeWarning();
+      return;
+    }
+
+    if (payload.deleted) {
+      this._showExternalChangeWarning("This file was deleted on disk.", [
+        { label: "Restore", onClick: () => this.saveFile() },
+      ]);
+      return;
+    }
+
+    const message = this.isDirty
+      ? "Another program modified this file while it was open. Reloading discards your unsaved changes."
+      : "Another program modified this file while it was open.";
+    this._showExternalChangeWarning(message, [
+      { label: "Reload", onClick: () => this.reloadFromDisk() },
+      { label: "Overwrite", onClick: () => this.saveFile() },
+    ]);
+  }
+
+  /**
+   * Shows the external-change banner and pauses disk writes so autosave
+   * cannot clobber the external version while the user decides. The pause
+   * is bounded: after AUTOSAVE_PAUSE_MS writes resume so a long editing
+   * session is never left without crash protection.
+   */
+  _showExternalChangeWarning(message, actions) {
+    this.suppressPersistence = true;
+    if (this.suppressionTimer) clearTimeout(this.suppressionTimer);
+    this.suppressionTimer = setTimeout(() => {
+      this.suppressionTimer = null;
+      this.suppressPersistence = false;
+    }, AUTOSAVE_PAUSE_MS);
+    this.externalChangeToast.show(message, actions);
+  }
+
+  /**
+   * Dismisses the external-change banner and resumes disk writes.
+   */
+  _clearExternalChangeWarning() {
+    if (this.suppressionTimer) {
+      clearTimeout(this.suppressionTimer);
+      this.suppressionTimer = null;
+    }
+    this.suppressPersistence = false;
+    this.externalChangeToast.dismiss();
   }
 
   async _persistContent(content, allowSaveDialog = false) {

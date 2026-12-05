@@ -13,6 +13,7 @@ const {
 } = require("electron");
 const path = require("path");
 const fs = require("fs").promises; // Use promises for async/await syntax
+const fileWatcher = require("./fileWatcher");
 
 // Prettier is required lazily on first use: it costs ~0.4s to load and is
 // only needed when a block is formatted.
@@ -75,7 +76,14 @@ if (!hasSingleInstanceLock) {
 }
 
 function pathsMatch(left, right) {
-  return left && right && path.resolve(left) === path.resolve(right);
+  if (!left || !right) return false;
+  // Windows filenames are case-insensitive: paths that differ only in
+  // casing are the same file.
+  const normalize = (value) =>
+    process.platform === "win32"
+      ? path.resolve(value).toLowerCase()
+      : path.resolve(value);
+  return normalize(left) === normalize(right);
 }
 
 /**
@@ -141,6 +149,15 @@ async function writeFileAtomically(targetPath, content) {
   }
 }
 
+// ===== File watching =====
+// The watcher lives in fileWatcher.js so it can be tested with plain Node.
+// Main injects the atomic write function and the file size cap, and funnels
+// every own read and write through its target and tracking functions.
+fileWatcher.configure({
+  maxFileBytes: MAX_FILE_BYTES,
+  write: writeFileAtomically,
+});
+
 /**
  * Creates an application window and loads the renderer HTML.
  * @param {string|null} filePath - File the window should open at startup.
@@ -170,6 +187,27 @@ function createWindow(filePath = null) {
     closeRequestPending: false,
     isClosing: false,
     initialFilePath: filePath,
+    // External change detection. watcher watches the file's directory;
+    // lastDiskHash records the content BlockEdit last read or wrote, so
+    // watcher events can be told apart from its own saves. See the
+    // "File watching" section below.
+    watcher: null,
+    watchedFilePath: null,
+    watchGeneration: 0,
+    lastDiskHash: null,
+    // Size and mtime captured together with the last hashed content, so a
+    // watcher check can skip the re-read when nothing has changed since.
+    lastDiskStat: null,
+    // True while the window has been told its file was deleted, so the
+    // renderer can be told when the file is back to a known state.
+    reportedDeleted: false,
+    // Every path the user has opened or saved in this window. file:rewatch
+    // is limited to these so the renderer cannot whitelist new targets.
+    approvedPaths: new Set(),
+    pendingSelfWrites: 0,
+    selfWritesSettled: null,
+    resolveSelfWrites: null,
+    externalChangeTimer: null,
   };
   windowStates.set(webContentsId, state);
 
@@ -186,6 +224,7 @@ function createWindow(filePath = null) {
 
   // Clean up when window is closed
   window.on("closed", () => {
+    fileWatcher.stopWatching(state);
     windowStates.delete(webContentsId);
   });
 
@@ -246,6 +285,10 @@ async function readFile(state, filePath) {
     }
     const content = await fs.readFile(filePath, "utf-8");
     state.approvedFilePath = filePath;
+    state.approvedPaths.add(filePath);
+    // fileInfo predates the read, so pairing it with the read content can
+    // only cause extra full checks, never a wrong skip.
+    await fileWatcher.setWatchTarget(state, filePath, content, fileInfo);
     return { filePath, content };
   } catch (error) {
     console.error("Failed to read file:", error);
@@ -291,7 +334,12 @@ ipcMain.handle("file:open", async (event) => {
     return null;
   }
 
-  return readFile(state, result.filePaths[0]);
+  // A file may only be edited by one window: opening it again would make
+  // two autosaving editors fight over it. Focus the existing one instead.
+  const filePath = result.filePaths[0];
+  if (focusWindowWithFile(filePath)) return null;
+
+  return readFile(state, filePath);
 });
 
 ipcMain.handle("file:open-path", async (event, filePath) => {
@@ -391,8 +439,9 @@ ipcMain.handle("file:save", async (event, data) => {
   }
 
   try {
-    await writeFileAtomically(targetPath, content);
+    await fileWatcher.writeOwnedFile(state, targetPath, content);
     state.approvedFilePath = targetPath;
+    state.approvedPaths.add(targetPath);
     return { success: true, filePath: targetPath };
   } catch (error) {
     console.error("Failed to save file:", error);
@@ -404,6 +453,34 @@ ipcMain.handle("file:clear-current-path", (event) => {
   const state = stateFromEvent(event);
   if (!state) return false;
   state.approvedFilePath = null;
+  fileWatcher.stopWatching(state);
+  return true;
+});
+
+/**
+ * Re-points the window's watcher at one of its previously approved files
+ * with the content currently shown in the editor. Used after a failed
+ * document adoption left the watcher and the editor pointing at different
+ * files. Limited to approved paths so the renderer cannot whitelist a new
+ * write target.
+ */
+ipcMain.handle("file:rewatch", async (event, data) => {
+  const state = stateFromEvent(event);
+  if (
+    !state ||
+    !data ||
+    typeof data.filePath !== "string" ||
+    typeof data.content !== "string"
+  ) {
+    return false;
+  }
+  const isApproved = [...state.approvedPaths].some((approvedPath) =>
+    pathsMatch(approvedPath, data.filePath),
+  );
+  if (!isApproved) return false;
+
+  state.approvedFilePath = data.filePath;
+  await fileWatcher.setWatchTarget(state, data.filePath, data.content);
   return true;
 });
 
