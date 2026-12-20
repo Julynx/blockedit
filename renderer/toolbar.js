@@ -13,19 +13,72 @@ class Toolbar {
     this.urlPopover = new Popup();
     this.imagePopover = new Popup();
     this.tableGrid = new Popup();
+    this._popups = [
+      this.headerMenu,
+      this.optionsMenu,
+      this.urlPopover,
+      this.imagePopover,
+      this.tableGrid,
+    ];
+    Popup.onOtherOpen(this, () => this._closeAllPopups());
+  }
+
+  /**
+   * Closes every popup owned by this toolbar.
+   */
+  _closeAllPopups() {
+    this._popups.forEach((popup) => popup.close());
+  }
+
+  /**
+   * Opens one popup exclusively: every other overlay (other toolbar popups
+   * and the table of contents panel) closes first.
+   *
+   * @param {Popup} popup - Popup instance to open
+   * @param {HTMLElement} anchorEl - Element to position under
+   * @param {function(HTMLElement): (HTMLElement|undefined)} buildContent
+   * @param {Object} options - Popup options (onCancel)
+   * @returns {HTMLElement}
+   */
+  _openPopup(popup, anchorEl, buildContent, options = {}) {
+    this._closeAllPopups();
+    Popup.announceOpen(this);
+
+    const { onClose: callerOnClose, ...popupOptions } = options;
+    anchorEl.classList.add("pressed");
+    anchorEl.setAttribute("aria-expanded", "true");
+
+    return popup.open(anchorEl, buildContent, {
+      ...popupOptions,
+      onClose: () => {
+        anchorEl.classList.remove("pressed");
+        anchorEl.setAttribute("aria-expanded", "false");
+        callerOnClose?.();
+      },
+    });
   }
 
   /**
    * Creates a toolbar element and wires up all buttons.
    * @param {HTMLTextAreaElement} textarea - The textarea this toolbar controls
    * @param {function} onDelete - Called when the user deletes the block
-   * @param {Object} options - Optional callbacks for the extra options menu:
-   *   onToggleLineWrap(enabled)
+   * @param {Object} options - Optional callbacks and block kind:
+   *   onToggleLineWrap(enabled), kind ("markdown" or "frontmatter")
    * @returns {HTMLElement} The toolbar DOM element
    */
   createToolbar(textarea, onDelete, options = {}) {
     const toolbar = document.createElement("div");
     toolbar.className = "block-toolbar";
+
+    const optionsBtn = this._createIconButton("dots-vertical", "Options", (e) =>
+      this._showOptionsMenu(e, options),
+    );
+    const deleteBtn = this._createDeleteButton(onDelete);
+
+    if (options.kind === "frontmatter") {
+      toolbar.append(optionsBtn, deleteBtn);
+      return toolbar;
+    }
 
     // --- Inline formatting ---
     const boldBtn = this._createIconButton("bold", "Bold", () =>
@@ -92,14 +145,6 @@ class Toolbar {
     const tableBtn = this._createIconButton("table", "Table", (e) =>
       this._showTableGrid(e, textarea),
     );
-
-    // --- Extra options (editor preferences) ---
-    const optionsBtn = this._createIconButton("dots-vertical", "Options", (e) =>
-      this._showOptionsMenu(e, options),
-    );
-
-    // Delete belongs at the far right of the bottom toolbar.
-    const deleteBtn = this._createDeleteButton(onDelete);
 
     toolbar.append(
       boldBtn,
@@ -176,57 +221,20 @@ class Toolbar {
   }
 
   /**
-   * Formats a textarea's Markdown through the secure main-process API.
-   * This method is shared by table insertion and the edit-to-render
-   * transition.
+   * Formats a Markdown source string through the main-process API.
    *
-   * @param {HTMLTextAreaElement} textarea - The active block textarea
-   * @param {HTMLButtonElement|null} button - Optional button to disable
-   * @param {Object} options - Set focus/dispatchInput to false when the
-   * textarea is about to be replaced by a render pass.
-   * @returns {Promise<boolean>} Whether formatting succeeded
+   * @param {string} markdown
+   * @returns {Promise<string|null>} Formatted source, or null on failure
    */
-  async formatMarkdown(
-    textarea,
-    button = null,
-    { focus = true, dispatchInput = true } = {},
-  ) {
-    if (!textarea) return false;
-
-    if (button) {
-      button.disabled = true;
-    }
-
+  async formatMarkdownSource(markdown) {
     try {
-      const result = await window.api.formatMarkdown(textarea.value);
-
-      if (!result.success) {
-        throw new Error(result.error);
-      }
-
-      textarea.value = result.content;
-
-      if (dispatchInput) {
-        // This keeps auto-resizing and dirty-state tracking working.
-        textarea.dispatchEvent(new Event("input", { bubbles: true }));
-      }
-
-      if (focus) {
-        textarea.focus({ preventScroll: true });
-        textarea.setSelectionRange(
-          textarea.value.length,
-          textarea.value.length,
-        );
-      }
-      return true;
+      const result = await window.api.formatMarkdown(markdown);
+      if (!result.success) throw new Error(result.error);
+      return result.content;
     } catch (error) {
       console.error("Could not format Markdown:", error);
       EditorUtils.dispatchEditorStatus("Formatting failed", true);
-      return false;
-    } finally {
-      if (button) {
-        button.disabled = false;
-      }
+      return null;
     }
   }
 
@@ -246,10 +254,12 @@ class Toolbar {
       if (!url) return; // User cancelled or submitted empty input
 
       const linkMarkdown = `[${selected}](${url})`;
-      MarkdownEditing.replaceRange(textarea, start, end, linkMarkdown);
-
-      // Place cursor after the inserted link
-      MarkdownEditing.setCursor(textarea, start + linkMarkdown.length);
+      MarkdownEditing.replaceRangeWithUndo(
+        textarea,
+        start,
+        end,
+        linkMarkdown,
+      );
     });
   }
 
@@ -269,9 +279,12 @@ class Toolbar {
       const imageSource = this._toImageSource(imagePath);
 
       const imageMarkdown = `![alt text](${imageSource})`;
-      MarkdownEditing.replaceRange(textarea, start, end, imageMarkdown);
-
-      MarkdownEditing.setCursor(textarea, start + imageMarkdown.length);
+      MarkdownEditing.replaceRangeWithUndo(
+        textarea,
+        start,
+        end,
+        imageMarkdown,
+      );
     });
   }
 
@@ -301,7 +314,7 @@ class Toolbar {
   _showHeaderMenu(event, textarea) {
     event.stopPropagation();
 
-    this.headerMenu.open(event.currentTarget, (menu) => {
+    this._openPopup(this.headerMenu, event.currentTarget, (menu) => {
       menu.className = "header-menu";
 
       for (let level = 1; level <= 6; level += 1) {
@@ -327,7 +340,7 @@ class Toolbar {
   _showOptionsMenu(event, options) {
     event.stopPropagation();
 
-    this.optionsMenu.open(event.currentTarget, (menu) => {
+    this._openPopup(this.optionsMenu, event.currentTarget, (menu) => {
       menu.className = "options-menu";
 
       const wrapOn = EditorSettings.get(EditorSettings.LINE_WRAP, true);
@@ -365,8 +378,8 @@ class Toolbar {
    * @param {function(string|null)} onSubmit
    */
   _showUrlPopover(anchorEl, onSubmit) {
-    this.tableGrid.close();
-    this.urlPopover.open(
+    this._openPopup(
+      this.urlPopover,
       anchorEl,
       (popover) => {
         popover.className = "url-popover";
@@ -397,7 +410,7 @@ class Toolbar {
         popover.append(input, confirmBtn);
         return input;
       },
-      { onCancel: () => onSubmit(null) },
+      { onCancel: () => onSubmit(null), align: "center" },
     );
   }
 
@@ -407,9 +420,8 @@ class Toolbar {
    * when dismissed without submitting.
    */
   _showImagePopover(anchorEl, onSubmit) {
-    this.urlPopover.close();
-    this.tableGrid.close();
-    this.imagePopover.open(
+    this._openPopup(
+      this.imagePopover,
       anchorEl,
       (popover) => {
         popover.className = "image-popover";
@@ -453,7 +465,7 @@ class Toolbar {
         popover.append(input, browseButton, confirmButton);
         return input;
       },
-      { onCancel: () => onSubmit(null) },
+      { onCancel: () => onSubmit(null), align: "center" },
     );
   }
 
@@ -464,49 +476,54 @@ class Toolbar {
   _showTableGrid(event, textarea) {
     event.stopPropagation();
 
-    this.tableGrid.open(event.currentTarget, (popup) => {
-      popup.className = "table-grid-popup";
-      popup.style.display = "block";
+    this._openPopup(
+      this.tableGrid,
+      event.currentTarget,
+      (popup) => {
+        popup.className = "table-grid-popup";
+        popup.style.display = "block";
 
-      // Label showing current selection (e.g., "3 × 4")
-      const label = document.createElement("div");
-      label.className = "table-grid-label";
-      label.textContent = "1 × 1";
-      popup.appendChild(label);
+        // Label showing current selection (e.g., "3 × 4")
+        const label = document.createElement("div");
+        label.className = "table-grid-label";
+        label.textContent = "1 × 1";
+        popup.appendChild(label);
 
-      // Create 10x10 grid (max table size)
-      const grid = document.createElement("div");
-      grid.className = "table-grid";
-      grid.style.gridTemplateColumns = "repeat(10, 1fr)";
+        // Create 10x10 grid (max table size)
+        const grid = document.createElement("div");
+        grid.className = "table-grid";
+        grid.style.gridTemplateColumns = "repeat(10, 1fr)";
 
-      const cells = [];
-      for (let row = 0; row < 10; row++) {
-        for (let col = 0; col < 10; col++) {
-          const cell = document.createElement("div");
-          cell.className = "table-grid-cell";
-          cell.dataset.row = row + 1;
-          cell.dataset.col = col + 1;
+        const cells = [];
+        for (let row = 0; row < 10; row++) {
+          for (let col = 0; col < 10; col++) {
+            const cell = document.createElement("div");
+            cell.className = "table-grid-cell";
+            cell.dataset.row = row + 1;
+            cell.dataset.col = col + 1;
 
-          // Hover: highlight grid and update label
-          cell.addEventListener("mouseenter", () => {
-            this._highlightGrid(cells, row + 1, col + 1);
-            label.textContent = `${row + 1} × ${col + 1}`;
-          });
+            // Hover: highlight grid and update label
+            cell.addEventListener("mouseenter", () => {
+              this._highlightGrid(cells, row + 1, col + 1);
+              label.textContent = `${row + 1} × ${col + 1}`;
+            });
 
-          // Click: insert table
-          cell.addEventListener("click", async () => {
-            this.tableGrid.close();
-            await this._insertTable(textarea, row + 1, col + 1);
-          });
+            // Click: insert table
+            cell.addEventListener("click", async () => {
+              this.tableGrid.close();
+              await this._insertTable(textarea, row + 1, col + 1);
+            });
 
-          cells.push(cell);
-          grid.appendChild(cell);
+            cells.push(cell);
+            grid.appendChild(cell);
+          }
         }
-      }
 
-      popup.appendChild(grid);
-      this._highlightGrid(cells, 1, 1);
-    });
+        popup.appendChild(grid);
+        this._highlightGrid(cells, 1, 1);
+      },
+      { align: "center" },
+    );
   }
 
   /**
@@ -524,8 +541,8 @@ class Toolbar {
    * Inserts a markdown table with the given dimensions.
    */
   async _insertTable(textarea, rows, cols) {
-    await MarkdownEditing.insertTable(textarea, rows, cols, (target) =>
-      this.formatMarkdown(target),
+    await MarkdownEditing.insertTable(textarea, rows, cols, (source) =>
+      this.formatMarkdownSource(source),
     );
   }
 }

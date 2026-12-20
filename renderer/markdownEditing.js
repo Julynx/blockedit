@@ -64,16 +64,30 @@ const MarkdownEditing = (() => {
   /**
    * Replaces a range of text through Chromium's editing pipeline, so the
    * edit participates in the textarea's native undo/redo buffer (Ctrl+Z /
-   * Ctrl+Y). Used by the context-menu Cut and Paste actions.
+   * Ctrl+Y). Used by toolbar actions and the context-menu Cut and Paste
+   * actions.
    *
    * document.execCommand("insertText"/"delete") is deprecated but remains
    * the practical API for programmatic edits that preserve native textarea
    * undo. When it is unavailable or refuses the edit, fall back to a direct
    * value replacement so the action still works.
    *
+   * @param {HTMLTextAreaElement} textarea
+   * @param {number} start - Range start
+   * @param {number} end - Range end
+   * @param {string} replacement - Text to insert over the range
+   * @param {number} [selectionStart] - Selection start after the edit
+   * @param {number} [selectionEnd] - Selection end after the edit
    * @returns {boolean} false only when the textarea is no longer attached.
    */
-  function replaceRangeWithUndo(textarea, start, end, replacement) {
+  function replaceRangeWithUndo(
+    textarea,
+    start,
+    end,
+    replacement,
+    selectionStart = start + replacement.length,
+    selectionEnd = selectionStart,
+  ) {
     if (!textarea.isConnected) return false;
 
     textarea.focus({ preventScroll: true });
@@ -101,11 +115,12 @@ const MarkdownEditing = (() => {
       if (!inputFired) {
         textarea.dispatchEvent(new Event("input", { bubbles: true }));
       }
+      textarea.setSelectionRange(selectionStart, selectionEnd);
       return true;
     }
 
     replaceRange(textarea, start, end, replacement);
-    commitEdit(textarea, start + replacement.length);
+    commitEdit(textarea, selectionStart, selectionEnd);
     return true;
   }
 
@@ -146,11 +161,15 @@ const MarkdownEditing = (() => {
 
       const replacement =
         leadingWhitespace + prefix + trimmed + suffix + trailingWhitespace;
-      replaceRange(textarea, start, end, replacement);
-
-      // Restore cursor to select the wrapped text (without markers)
       const newStart = start + leadingWhitespace.length + prefix.length;
-      commitEdit(textarea, newStart, newStart + trimmed.length);
+      replaceRangeWithUndo(
+        textarea,
+        start,
+        end,
+        replacement,
+        newStart,
+        newStart + trimmed.length,
+      );
       return;
     }
 
@@ -158,9 +177,15 @@ const MarkdownEditing = (() => {
     // type over it.
     const placeholder = "text";
     const replacement = prefix + placeholder + suffix;
-    replaceRange(textarea, start, end, replacement);
     const newStart = start + prefix.length;
-    commitEdit(textarea, newStart, newStart + placeholder.length);
+    replaceRangeWithUndo(
+      textarea,
+      start,
+      end,
+      replacement,
+      newStart,
+      newStart + placeholder.length,
+    );
   }
 
   /**
@@ -194,10 +219,15 @@ const MarkdownEditing = (() => {
 
       if (innerText.trim()) {
         const replacement = leadingWhitespace + innerText + trailingWhitespace;
-        replaceRange(textarea, start, end, replacement);
-
         const newStart = start + leadingWhitespace.length;
-        commitEdit(textarea, newStart, newStart + innerText.length);
+        replaceRangeWithUndo(
+          textarea,
+          start,
+          end,
+          replacement,
+          newStart,
+          newStart + innerText.length,
+        );
         return;
       }
     }
@@ -218,10 +248,15 @@ const MarkdownEditing = (() => {
     if (hasOutsideMarkers) {
       const replacementStart = coreStart - marker.length;
       const replacementEnd = coreEnd + marker.length;
-      replaceRange(textarea, replacementStart, replacementEnd, selected);
-
       const newStart = replacementStart + leadingWhitespaceLength;
-      commitEdit(textarea, newStart, newStart + selected.trim().length);
+      replaceRangeWithUndo(
+        textarea,
+        replacementStart,
+        replacementEnd,
+        selected,
+        newStart,
+        newStart + selected.trim().length,
+      );
       return;
     }
 
@@ -238,10 +273,11 @@ const MarkdownEditing = (() => {
     const actualPrefix =
       prefix === "- " && line.trimStart().startsWith("- ") ? "  " : prefix;
 
-    replaceRange(textarea, lineStart, lineStart, actualPrefix);
-
-    commitEdit(
+    replaceRangeWithUndo(
       textarea,
+      lineStart,
+      lineStart,
+      actualPrefix,
       cursor + actualPrefix.length,
       selectionEnd + actualPrefix.length,
     );
@@ -261,23 +297,21 @@ const MarkdownEditing = (() => {
     if (orderedMarker) {
       const markerPosition = lineStart + indentation.length;
       const oldMarkerLength = orderedMarker[0].length;
-      replaceRange(
+      const nextCursor =
+        cursor >= markerPosition ? cursor + 2 - oldMarkerLength : cursor;
+      replaceRangeWithUndo(
         textarea,
         markerPosition,
         markerPosition + oldMarkerLength,
         "- ",
-      );
-      setCursor(
-        textarea,
-        cursor >= markerPosition ? cursor + 2 - oldMarkerLength : cursor,
+        nextCursor,
       );
       return;
     }
 
     if (content.startsWith("- ")) {
       const insertion = `\n${indentation}- `;
-      replaceRange(textarea, lineEnd, lineEnd, insertion);
-      setCursor(textarea, lineEnd + insertion.length);
+      replaceRangeWithUndo(textarea, lineEnd, lineEnd, insertion);
       return;
     }
 
@@ -286,10 +320,12 @@ const MarkdownEditing = (() => {
     const previous = findNearestUnorderedList(textarea, lineStart);
     const indentationToUse = previous ? previous.indentation : indentation;
     const replacement = `${indentationToUse}- ${content}`;
-    replaceRange(textarea, lineStart, lineEnd, replacement);
     const cursorAdjustment = replacement.length - (lineEnd - lineStart);
-    setCursor(
+    replaceRangeWithUndo(
       textarea,
+      lineStart,
+      lineEnd,
+      replacement,
       cursor >= lineStart ? cursor + cursorAdjustment : cursor,
     );
   }
@@ -307,35 +343,35 @@ const MarkdownEditing = (() => {
 
     if (orderedMarker) {
       const markerPosition = lineStart + indentation.length;
-      replaceRange(
+      const nextCursor =
+        cursor >= markerPosition
+          ? cursor + marker.length - orderedMarker[0].length
+          : cursor;
+      replaceRangeWithUndo(
         textarea,
         markerPosition,
         markerPosition + orderedMarker[0].length,
         marker,
-      );
-      setCursor(
-        textarea,
-        cursor >= markerPosition
-          ? cursor + marker.length - orderedMarker[0].length
-          : cursor,
+        nextCursor,
       );
       return;
     }
 
     if (content.startsWith(marker)) {
       const insertion = `\n${indentation}${marker}${placeholderText}`;
-      replaceRange(textarea, lineEnd, lineEnd, insertion);
-      setCursor(textarea, lineEnd + insertion.length);
+      replaceRangeWithUndo(textarea, lineEnd, lineEnd, insertion);
       return;
     }
 
     const previous = findNearestUnorderedList(textarea, lineStart);
     const indentationToUse = previous ? previous.indentation : indentation;
     const replacement = `${indentationToUse}${marker}${content}`;
-    replaceRange(textarea, lineStart, lineEnd, replacement);
     const cursorAdjustment = replacement.length - (lineEnd - lineStart);
-    setCursor(
+    replaceRangeWithUndo(
       textarea,
+      lineStart,
+      lineEnd,
+      replacement,
       cursor >= lineStart ? cursor + cursorAdjustment : cursor,
     );
   }
@@ -366,17 +402,16 @@ const MarkdownEditing = (() => {
 
       const markerPosition = lineStart + indentation.length;
       const marker = `${nextNumber}. `;
-      replaceRange(
+      const nextCursor =
+        cursor >= markerPosition
+          ? cursor + marker.length - unorderedMarker[0].length
+          : cursor;
+      replaceRangeWithUndo(
         textarea,
         markerPosition,
         markerPosition + unorderedMarker[0].length,
         marker,
-      );
-      setCursor(
-        textarea,
-        cursor >= markerPosition
-          ? cursor + marker.length - unorderedMarker[0].length
-          : cursor,
+        nextCursor,
       );
       return;
     }
@@ -385,8 +420,7 @@ const MarkdownEditing = (() => {
     if (currentMarker) {
       const nextNumber = Number(currentMarker[1]) + 1;
       const insertion = `\n${indentation}${nextNumber}. `;
-      replaceRange(textarea, lineEnd, lineEnd, insertion);
-      setCursor(textarea, lineEnd + insertion.length);
+      replaceRangeWithUndo(textarea, lineEnd, lineEnd, insertion);
       return;
     }
 
@@ -408,11 +442,13 @@ const MarkdownEditing = (() => {
     const replacementEnd = previous
       ? lineStart + indentation.length
       : markerPosition;
-    replaceRange(textarea, markerPosition, replacementEnd, insertion);
     const cursorAdjustment =
       insertion.length - (replacementEnd - markerPosition);
-    setCursor(
+    replaceRangeWithUndo(
       textarea,
+      markerPosition,
+      replacementEnd,
+      insertion,
       cursor >= markerPosition ? cursor + cursorAdjustment : cursor,
     );
   }
@@ -472,8 +508,13 @@ const MarkdownEditing = (() => {
     const indentWidth = /^\s*\d+\. /.test(previousLine) ? 3 : 2;
 
     if (amount > 0) {
-      replaceRange(textarea, lineStart, lineStart, " ".repeat(indentWidth));
-      setCursor(textarea, cursor + indentWidth);
+      replaceRangeWithUndo(
+        textarea,
+        lineStart,
+        lineStart,
+        " ".repeat(indentWidth),
+        cursor + indentWidth,
+      );
       return;
     }
 
@@ -483,8 +524,13 @@ const MarkdownEditing = (() => {
     );
 
     if (removableSpaces > 0) {
-      replaceRange(textarea, lineStart, lineStart + removableSpaces, "");
-      setCursor(textarea, Math.max(lineStart, cursor - removableSpaces));
+      replaceRangeWithUndo(
+        textarea,
+        lineStart,
+        lineStart + removableSpaces,
+        "",
+        Math.max(lineStart, cursor - removableSpaces),
+      );
     } else {
       setCursor(textarea, cursor);
     }
@@ -498,21 +544,27 @@ const MarkdownEditing = (() => {
     const { lineEnd } = getLineContext(textarea);
     const insertion = "\n\n----\n\n";
 
-    replaceRange(textarea, lineEnd, lineEnd, insertion);
-    setCursor(textarea, lineEnd + insertion.length);
+    replaceRangeWithUndo(
+      textarea,
+      lineEnd,
+      lineEnd,
+      insertion,
+      lineEnd + insertion.length,
+    );
   }
 
   /**
    * Inserts a markdown table with the given dimensions, then formats the
-   * whole block so the inserted table matches the rest of the content.
+   * whole block so the inserted table matches the rest of the content. The
+   * insertion and formatting land as one native undoable edit.
    *
    * @param {HTMLTextAreaElement} textarea
    * @param {number} rows
    * @param {number} cols
-   * @param {function(HTMLTextAreaElement): Promise} formatMarkdown - The
-   *   toolbar's Prettier-based formatter
+   * @param {function(string): Promise<string|null>} formatSource - Returns
+   *   the formatted source, or null when formatting fails
    */
-  async function insertTable(textarea, rows, cols, formatMarkdown) {
+  async function insertTable(textarea, rows, cols, formatSource) {
     const start = textarea.selectionStart;
 
     // Build header row
@@ -540,12 +592,22 @@ const MarkdownEditing = (() => {
       dataRows.join("\n") +
       "\n";
 
-    // Insert at cursor, then notify listeners (focus + input event)
-    replaceRange(textarea, start, start, tableMarkdown);
-    commitEdit(textarea);
+    const originalValue = textarea.value;
+    const unformattedValue =
+      originalValue.substring(0, start) +
+      tableMarkdown +
+      originalValue.substring(start);
+    const formattedValue = await formatSource(unformattedValue);
+    const finalValue =
+      formattedValue === null ? unformattedValue : formattedValue;
 
-    // Keep inserted tables consistent with the rest of the block content.
-    await formatMarkdown(textarea);
+    replaceRangeWithUndo(
+      textarea,
+      0,
+      originalValue.length,
+      finalValue,
+      finalValue.length,
+    );
   }
 
   return {

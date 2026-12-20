@@ -815,6 +815,18 @@ body.selection-dragging {
 }
 
 /* ============================================
+   Frontmatter Block
+   ============================================ */
+.block.frontmatter-block:not(.editing),
+.block.frontmatter-block:not(.editing) .block-rendered {
+  cursor: text;
+}
+
+.block-rendered .frontmatter-code {
+  margin: 0;
+}
+
+/* ============================================
    Block UI Elements (tick button, plus buttons, toolbar)
    ============================================ */
 
@@ -984,6 +996,22 @@ body.selection-dragging {
   background-color: var(--button-active);
 }
 
+.toolbar-btn.pressed,
+.toolbar-btn.pressed:hover,
+.toolbar-btn.pressed:active {
+  background-color: color-mix(
+    in srgb,
+    var(--accent-color) 24%,
+    var(--button-bg)
+  );
+  border-color: var(--accent-color);
+  color: var(--text-color);
+}
+
+.toolbar-btn.pressed svg {
+  fill: var(--accent-color);
+}
+
 .icon-toolbar-btn {
   display: inline-flex;
   align-items: center;
@@ -1022,6 +1050,9 @@ body.selection-dragging {
    ============================================ */
 .table-grid-popup {
   position: fixed; /* fixed: coordinates come from getBoundingClientRect (viewport-relative) */
+  max-width: calc(100vw - 16px);
+  overflow-x: auto;
+  box-sizing: border-box;
   background-color: var(--popover-bg);
   border: 1px solid var(--border-color);
   border-radius: 4px;
@@ -1151,6 +1182,8 @@ body.selection-dragging {
   position: fixed; /* fixed: coordinates come from getBoundingClientRect (viewport-relative) */
   display: flex;
   gap: 6px;
+  max-width: calc(100vw - 16px);
+  box-sizing: border-box;
   background-color: var(--popover-bg);
   border: 1px solid var(--border-color);
   border-radius: 8px;
@@ -1160,7 +1193,9 @@ body.selection-dragging {
 }
 
 .url-popover-input {
+  flex: 0 1 220px;
   width: 220px;
+  min-width: 0;
   padding: 6px 8px;
   font-size: 13px;
   font-family: var(--font-family);
@@ -1174,6 +1209,7 @@ body.selection-dragging {
 }
 
 .url-popover-confirm {
+  flex: 0 0 auto;
   padding: 6px 12px;
   font-size: 13px;
   font-family: var(--font-family);
@@ -1227,6 +1263,8 @@ body.selection-dragging {
   position: fixed;
   display: flex;
   gap: 6px;
+  max-width: calc(100vw - 16px);
+  box-sizing: border-box;
   background-color: var(--popover-bg);
   border: 1px solid var(--border-color);
   border-radius: 8px;
@@ -1236,7 +1274,9 @@ body.selection-dragging {
 }
 
 .image-popover-input {
+  flex: 0 1 240px;
   width: 240px;
+  min-width: 0;
   padding: 6px 8px;
   font-size: 13px;
   font-family: var(--font-family);
@@ -1251,6 +1291,7 @@ body.selection-dragging {
 
 .image-popover-browse,
 .image-popover-confirm {
+  flex: 0 0 auto;
   padding: 6px 10px;
   font-size: 13px;
   font-family: var(--font-family);

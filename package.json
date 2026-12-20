@@ -5,7 +5,7 @@
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "test": "node tests/fileWatcher.test.js",
+    "test": "node tests/fileWatcher.test.js && node tests/frontmatter.test.js",
     "pack": "electron-builder --dir",
     "dist": "electron-builder --win",
     "dist:linux": "electron-builder --linux"

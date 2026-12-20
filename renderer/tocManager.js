@@ -23,14 +23,20 @@ class TocManager {
       if (this.toggleButton.contains(event.target)) return;
       this.panel.classList.remove("open");
     });
+    Popup.onOtherOpen(this, () => this.panel.classList.remove("open"));
     document.addEventListener("editor-document-replaced", () => this.rebuild());
     this.blockManager.onChange((change) => this._handleChange(change));
   }
 
   _togglePopup() {
     const willOpen = !this.panel.classList.contains("open");
-    this.panel.classList.toggle("open", willOpen);
-    if (willOpen) this._positionPopup();
+    if (willOpen) {
+      Popup.announceOpen(this);
+      this.panel.classList.add("open");
+      this._positionPopup();
+      return;
+    }
+    this.panel.classList.remove("open");
   }
 
   /**
@@ -88,6 +94,10 @@ class TocManager {
 
   _scanBlock(block) {
     this.knownIds.add(block.id);
+    if (block.kind === "frontmatter") {
+      this.byBlock.delete(block.id);
+      return;
+    }
     const titles = this._extractTitles(block.content);
     if (titles.length) {
       this.byBlock.set(block.id, titles);

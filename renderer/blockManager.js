@@ -85,6 +85,7 @@ class BlockManager {
 
     const blockData = {
       id: this._generateId(),
+      kind: "markdown",
       content: content,
       mode: "render", // 'edit' or 'render'
       element: null, // Will hold the DOM element
@@ -92,11 +93,7 @@ class BlockManager {
       renderedDiv: null, // Reference to rendered div
     };
 
-    this.blocks.splice(
-      Math.max(0, Math.min(index, this.blocks.length)),
-      0,
-      blockData,
-    );
+    this.blocks.splice(this._clampInsertIndex(index), 0, blockData);
     await this._renderBlock(blockData);
     this._notifyChange("commit", "create-block", null, {
       blockId: blockData.id,
@@ -107,6 +104,17 @@ class BlockManager {
     }
 
     return blockData;
+  }
+
+  /**
+   * Clamps an insertion index so a frontmatter block stays first.
+   *
+   * @param {number} index - Requested insertion index
+   * @returns {number} Valid insertion index
+   */
+  _clampInsertIndex(index) {
+    const minimumIndex = this.blocks[0]?.kind === "frontmatter" ? 1 : 0;
+    return Math.max(minimumIndex, Math.min(index, this.blocks.length));
   }
 
   /**
@@ -314,7 +322,6 @@ class BlockManager {
     const block = this.blocks.find((b) => b.id === id);
     if (!block || block.mode === "render") return;
 
-    // Save the current textarea content back to the block data
     if (block.textarea) {
       if (block.textarea.value === block.content) {
         block.mode = "render";
@@ -325,27 +332,25 @@ class BlockManager {
         return false;
       }
 
-      // Format before compiling so the rendered HTML reflects the formatted
-      // Markdown and the saved block uses the same normalized content. The
-      // textarea is destroyed below, so refocusing it would be wasted work.
-      await this.toolbar.formatMarkdown(block.textarea, null, {
-        focus: false,
-        dispatchInput: false,
-      });
-      const formattedContent = block.textarea.value;
-
-      const shardBlocks = this._splitPlainMarkdownIntoBlocks(formattedContent);
-      const replacementContents = shardBlocks.length > 0 ? shardBlocks : [""];
       const blockIndex = this.blocks.indexOf(block);
-      const replacementBlocks = replacementContents.map((content, index) =>
-        this._createBlockData(content, index === 0 ? block.id : undefined),
+      const rawContent = block.textarea.value;
+      const frontmatter =
+        blockIndex === 0 ? Frontmatter.extract(rawContent) : null;
+      const replacementContents = frontmatter
+        ? await this._buildFrontmatterReplacementContents(frontmatter)
+        : await this._buildMarkdownReplacementContents(rawContent);
+
+      const replacementBlocks = replacementContents.map((entry, index) =>
+        this._createBlockData(
+          entry.content,
+          index === 0 ? block.id : undefined,
+          entry.kind,
+        ),
       );
       this.blocks.splice(blockIndex, 1, ...replacementBlocks);
       this.activeEditBlock = null;
 
       if (replacementBlocks.length === 1) {
-        // Common case: the block did not split. Rebuild only this block's DOM
-        // instead of the whole document. The old block object is discarded.
         block.element?.remove();
         await this._renderBlock(replacementBlocks[0]);
       } else {
@@ -361,6 +366,40 @@ class BlockManager {
 
     await this._renderBlock(block);
     return true;
+  }
+
+  /**
+   * Formats markdown source and splits it into block entries.
+   *
+   * @param {string} markdown
+   * @returns {Promise<Array<{content: string, kind: string}>>}
+   */
+  async _buildMarkdownReplacementContents(markdown) {
+    const formatted = await this.toolbar.formatMarkdownSource(markdown);
+    const content = formatted === null ? markdown : formatted;
+    const shardBlocks = this._splitPlainMarkdownIntoBlocks(content);
+    const contents = shardBlocks.length > 0 ? shardBlocks : [""];
+    return contents.map((entry) => ({ content: entry, kind: "markdown" }));
+  }
+
+  /**
+   * Keeps the raw frontmatter region unchanged and returns it with the
+   * formatted Markdown body blocks.
+   *
+   * @param {{raw: string, inner: string, body: string}} frontmatter
+   * @returns {Promise<Array<{content: string, kind: string}>>}
+   */
+  async _buildFrontmatterReplacementContents(frontmatter) {
+    const formattedBody = frontmatter.body.trim()
+      ? await this.toolbar.formatMarkdownSource(frontmatter.body)
+      : "";
+    const bodySource =
+      formattedBody === null ? frontmatter.body : formattedBody;
+    const bodyBlocks = this._splitPlainMarkdownIntoBlocks(bodySource);
+    return [
+      { content: frontmatter.raw, kind: "frontmatter" },
+      ...bodyBlocks.map((content) => ({ content, kind: "markdown" })),
+    ];
   }
 
   /**
@@ -397,12 +436,23 @@ class BlockManager {
     this._editSinceLastCommit = false;
 
     // Normalize line endings first (Windows \r\n -> \n)
-    const normalized = markdown.replace(/\r\n/g, "\n");
+    const normalized = markdown.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
+
+    // Leading YAML frontmatter is a single block regardless of blank lines
+    // inside the YAML. The remainder splits as plain Markdown.
+    const frontmatter = Frontmatter.extract(normalized);
+    let body = normalized;
+    if (frontmatter) {
+      this.blocks.push(
+        this._createBlockData(frontmatter.raw, undefined, "frontmatter"),
+      );
+      body = frontmatter.body;
+    }
 
     // Plain Markdown: blank lines split blocks unless they are inside a
     // fenced code block. Keep fenced code together even when it contains
     // multiple blank lines.
-    const rawBlocks = this._splitPlainMarkdownIntoBlocks(normalized);
+    const rawBlocks = this._splitPlainMarkdownIntoBlocks(body);
     rawBlocks.forEach((content) => {
       if (content) {
         this.blocks.push(this._createBlockData(content));
@@ -450,9 +500,10 @@ class BlockManager {
     return blocks;
   }
 
-  _createBlockData(content, id = this._generateId()) {
+  _createBlockData(content, id = this._generateId(), kind = "markdown") {
     return {
       id,
+      kind,
       content,
       mode: "render",
       element: null,
@@ -540,6 +591,8 @@ class BlockManager {
     const blockEl = document.createElement("div");
     blockEl.className = "block";
     blockEl.dataset.blockId = block.id;
+    blockEl.dataset.blockKind = block.kind || "markdown";
+    blockEl.classList.toggle("frontmatter-block", block.kind === "frontmatter");
     blockEl.classList.toggle("selected", this.selectedBlockIds.has(block.id));
 
     if (block.mode === "edit") {
@@ -595,7 +648,10 @@ class BlockManager {
     const textarea = document.createElement("textarea");
     textarea.className = "block-textarea";
     textarea.value = block.content;
-    textarea.placeholder = "Start typing markdown...";
+    textarea.placeholder =
+      block.kind === "frontmatter"
+        ? "---\nkey: value\n---"
+        : "Start typing markdown...";
     textarea.spellcheck = false;
 
     // Auto-resize as user types
@@ -638,6 +694,7 @@ class BlockManager {
       () => this.removeBlock(block.id),
       {
         onToggleLineWrap: (enabled) => this._applyLineWrap(block, enabled),
+        kind: block.kind,
       },
     );
     blockEl.appendChild(toolbarEl);
@@ -694,7 +751,9 @@ class BlockManager {
    * so the user can see the block exists and knows to click it.
    */
   async _buildRenderMode(blockEl, block) {
-    this._attachDragAndDrop(blockEl, block);
+    if (block.kind !== "frontmatter") {
+      this._attachDragAndDrop(blockEl, block);
+    }
 
     const renderedDiv = document.createElement("div");
     renderedDiv.className = "block-rendered";
@@ -799,6 +858,11 @@ class BlockManager {
    * re-renders.
    */
   async _renderBlockHtml(renderedDiv, block) {
+    if (block.kind === "frontmatter") {
+      renderedDiv.appendChild(Frontmatter.createCodeBlock(block.content));
+      return;
+    }
+
     if (block.content.trim() === "") {
       // Placeholder for empty blocks
       const placeholder = document.createElement("span");
@@ -957,7 +1021,9 @@ class BlockManager {
 
     // Filter this.blocks rather than the incoming IDs so the moving group is
     // always in document order and silently skips stale IDs.
-    const movingBlocks = this.blocks.filter((block) => movingIds.has(block.id));
+    const movingBlocks = this.blocks.filter(
+      (block) => movingIds.has(block.id) && block.kind !== "frontmatter",
+    );
     if (movingBlocks.length === 0) return;
 
     const requestedIndex = Math.max(
@@ -970,8 +1036,9 @@ class BlockManager {
     const remainingBlocks = this.blocks.filter(
       (block) => !movingIds.has(block.id),
     );
+    const minimumIndex = remainingBlocks[0]?.kind === "frontmatter" ? 1 : 0;
     const adjustedIndex = Math.max(
-      0,
+      minimumIndex,
       Math.min(
         requestedIndex - removedBeforeInsertIndex,
         remainingBlocks.length,
@@ -1057,18 +1124,21 @@ class BlockManager {
    * Adds plus buttons above and below the block for inserting new blocks.
    */
   _addPlusButtons(blockEl, blockId) {
-    // Plus button above
-    const plusTop = document.createElement("button");
-    plusTop.className = "block-plus block-plus-top";
-    plusTop.title = "Insert block above";
-    plusTop.setAttribute("aria-label", "Insert block above");
-    IconLoader.load("icons/plus.svg", plusTop);
-    plusTop.addEventListener("click", (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      this.addBlockRelative(blockId, 0, "", true);
-    });
-    blockEl.appendChild(plusTop);
+    const block = this.blocks.find((item) => item.id === blockId);
+    if (block?.kind !== "frontmatter") {
+      // Plus button above
+      const plusTop = document.createElement("button");
+      plusTop.className = "block-plus block-plus-top";
+      plusTop.title = "Insert block above";
+      plusTop.setAttribute("aria-label", "Insert block above");
+      IconLoader.load("icons/plus.svg", plusTop);
+      plusTop.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this.addBlockRelative(blockId, 0, "", true);
+      });
+      blockEl.appendChild(plusTop);
+    }
 
     // Plus button below
     const plusBottom = document.createElement("button");

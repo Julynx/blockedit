@@ -9,6 +9,8 @@ A block-based Markdown editor for Windows and Linux, built with Electron.
 | `npm start` | Run the app in development (opens DevTools) |
 | `npm test` | Run the fileWatcher integration tests |
 | `node tests/e2e.externalChanges.js` | Live end-to-end test driving the real app (writes screenshots to `tests/screenshots/`) |
+| `node tests/e2e.frontmatter.js` | Live end-to-end test for frontmatter and exclusive overlays |
+| `node tests/e2e.toolbarUndo.js` | Live end-to-end test for undo/redo on toolbar actions |
 | `npm run pack` | Package without an installer |
 | `npm run dist` | Build the Windows NSIS installer |
 | `npm run dist:linux` | Build the Linux AppImage |
@@ -42,7 +44,8 @@ Node, no Electron dependency, testable directly; see `tests/`), which
 | `utils.js` | Shared helpers, promise queue factory |
 | `icons.js` | `IconLoader`: caches and injects local SVG icons |
 | `markdownConverter.js` | Markdown to sanitized HTML |
-| `popup.js` | Generic anchored popup used by toolbar menus |
+| `frontmatter.js` | Leading YAML frontmatter extraction and plain code block rendering |
+| `popup.js` | Generic anchored popup used by toolbar menus; coordinates exclusive overlays |
 | `toast.js` | Non-blocking banner (currently the external-change notice) |
 | `markdownEditing.js` | Markdown input rules inside block textareas |
 | `toolbar.js` | Block formatting toolbar |
