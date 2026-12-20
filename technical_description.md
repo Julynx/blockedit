@@ -11,6 +11,7 @@ A block-based Markdown editor for Windows and Linux, built with Electron.
 | `node tests/e2e.externalChanges.js` | Live end-to-end test driving the real app (writes screenshots to `tests/screenshots/`) |
 | `node tests/e2e.frontmatter.js` | Live end-to-end test for frontmatter and exclusive overlays |
 | `node tests/e2e.toolbarUndo.js` | Live end-to-end test for undo/redo on toolbar actions |
+| `node tests/e2e.pinning.js` | Live end-to-end test for pinned frontmatter during multi-block drag |
 | `npm run pack` | Package without an installer |
 | `npm run dist` | Build the Windows NSIS installer |
 | `npm run dist:linux` | Build the Linux AppImage |

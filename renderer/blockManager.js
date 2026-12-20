@@ -234,6 +234,20 @@ class BlockManager {
       .map((block) => block.id);
   }
 
+  /**
+   * Filters block IDs to blocks that can be moved. The pinned frontmatter
+   * block is never movable.
+   *
+   * @param {Iterable<string>} ids
+   * @returns {string[]} Movable block IDs in document order
+   */
+  _getMovableIds(ids) {
+    const idSet = new Set(ids);
+    return this.blocks
+      .filter((block) => idSet.has(block.id) && block.kind !== "frontmatter")
+      .map((block) => block.id);
+  }
+
   _applySelectionClasses() {
     for (const block of this.blocks) {
       block.element?.classList.toggle(
@@ -788,10 +802,9 @@ class BlockManager {
   _attachDragAndDrop(blockEl, block) {
     blockEl.draggable = true;
     blockEl.addEventListener("dragstart", (event) => {
-      this.draggedBlockIds =
-        this.selectedBlockIds.has(block.id) && this.selectedBlockIds.size > 1
-          ? this.getSelectedIds()
-          : [block.id];
+      this.draggedBlockIds = this.selectedBlockIds.has(block.id)
+        ? this._getMovableIds(this.selectedBlockIds)
+        : [block.id];
       this.draggedBlockId = block.id;
       this.suppressNextRenderClick = true;
 
@@ -1026,15 +1039,16 @@ class BlockManager {
     );
     if (movingBlocks.length === 0) return;
 
+    const actualMovingIds = new Set(movingBlocks.map((block) => block.id));
     const requestedIndex = Math.max(
       0,
       Math.min(insertIndex, this.blocks.length),
     );
     const removedBeforeInsertIndex = this.blocks
       .slice(0, requestedIndex)
-      .filter((block) => movingIds.has(block.id)).length;
+      .filter((block) => actualMovingIds.has(block.id)).length;
     const remainingBlocks = this.blocks.filter(
-      (block) => !movingIds.has(block.id),
+      (block) => !actualMovingIds.has(block.id),
     );
     const minimumIndex = remainingBlocks[0]?.kind === "frontmatter" ? 1 : 0;
     const adjustedIndex = Math.max(
